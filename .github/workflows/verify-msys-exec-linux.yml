@@ -1,8 +1,7 @@
 name: Verify MSYS argument fix on Linux
 
 on:
-  push:
-    branches: [codex/verify-msys-exec-linux]
+  workflow_dispatch:
 
 permissions:
   contents: read

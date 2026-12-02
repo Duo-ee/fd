@@ -1,0 +1,55 @@
+name: Verify MSYS argument fix on MSVC
+
+on:
+  push:
+    branches: [codex/verify-msys-exec-linux]
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    name: Windows MSVC unit and integration tests
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: e04545e6a2c076d871a4da94543d7495126bbe44
+          persist-credentials: false
+      - name: Verify the source revision
+        run: |
+          if ((git rev-parse HEAD) -ne 'e04545e6a2c076d871a4da94543d7495126bbe44') { throw 'Unexpected revision' }
+      - name: Install the MSVC validation toolchain
+        run: rustup toolchain install 1.99.1-x86_64-pc-windows-msvc --profile minimal
+      - name: Run unit and integration tests
+        id: tests
+        run: |
+          cargo +1.99.1-x86_64-pc-windows-msvc test --locked 2>&1 | Tee-Object -FilePath candidate-windows.log
+          exit $LASTEXITCODE
+      - name: Check out upstream for failure comparison if needed
+        if: failure() && steps.tests.outcome == 'failure'
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: c7b1b2ea368431541c30f230601a6ed2f3307e7b
+          path: baseline
+          persist-credentials: false
+      - name: Compare failed tests on unchanged upstream with the same toolchain
+        if: failure() && steps.tests.outcome == 'failure'
+        run: |
+          $failed = @(Get-Content -LiteralPath candidate-windows.log | ForEach-Object {
+            if ($_ -match '^test (.+) \.\.\. FAILED$') { $Matches[1] }
+          } | Sort-Object -Unique)
+          $env:CARGO_TARGET_DIR = Join-Path $env:GITHUB_WORKSPACE 'target'
+          Set-Location -LiteralPath baseline
+          if ($failed.Count -eq 0) {
+            cargo +1.99.1-x86_64-pc-windows-msvc test --locked --no-run
+            exit $LASTEXITCODE
+          }
+          $baselineFailed = $false
+          foreach ($testName in $failed) {
+            Write-Output "Comparing $testName on upstream"
+            cargo +1.99.1-x86_64-pc-windows-msvc test --locked $testName -- --exact
+            if ($LASTEXITCODE -ne 0) { $baselineFailed = $true }
+          }
+          if ($baselineFailed) { exit 1 }
