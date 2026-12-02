@@ -1,0 +1,40 @@
+name: Verify MSYS argument fix on Linux
+
+on:
+  push:
+    branches: [codex/verify-msys-exec-linux]
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    name: Linux unit and integration tests
+    runs-on: ubuntu-22.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: e04545e6a2c076d871a4da94543d7495126bbe44
+          persist-credentials: false
+      - name: Verify the source revision
+        run: test "$(git rev-parse HEAD)" = e04545e6a2c076d871a4da94543d7495126bbe44
+      - name: Install the validation toolchain
+        run: rustup toolchain install 1.99.1 --profile minimal --component rustfmt --component clippy
+      - name: Check formatting
+        run: cargo +1.99.1 fmt --all --check
+      - name: Run unit and integration tests
+        run: cargo +1.99.1 test --locked
+      - name: Check all targets with Clippy
+        id: clippy
+        run: cargo +1.99.1 clippy --locked --all-targets -- -D warnings
+      - name: Check out upstream for a Clippy comparison if needed
+        if: failure() && steps.clippy.outcome == 'failure'
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: c7b1b2ea368431541c30f230601a6ed2f3307e7b
+          path: baseline
+          persist-credentials: false
+      - name: Compare Clippy on the unchanged upstream source
+        if: failure() && steps.clippy.outcome == 'failure'
+        run: CARGO_TARGET_DIR="$GITHUB_WORKSPACE/target" cargo +1.99.1 clippy --locked --all-targets --manifest-path baseline/Cargo.toml -- -D warnings
