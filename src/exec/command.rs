@@ -62,10 +62,14 @@ pub fn execute_commands<I: Iterator<Item = io::Result<Command>>>(
     enable_output_buffering: bool,
 ) -> ExitCode {
     for result in cmds {
-        let mut cmd = match result {
+        let cmd = match result {
             Ok(cmd) => cmd,
             Err(e) => return handle_cmd_error(None, e),
         };
+        #[cfg(windows)]
+        let mut cmd = super::windows::command_with_quoted_args(&cmd);
+        #[cfg(not(windows))]
+        let mut cmd = cmd;
 
         // Spawn the supplied command.
         let output = if enable_output_buffering {
@@ -97,7 +101,7 @@ pub fn execute_commands<I: Iterator<Item = io::Result<Command>>>(
     ExitCode::Success
 }
 
-pub fn handle_cmd_error(cmd: Option<&Command>, err: io::Error) -> ExitCode {
+pub fn handle_cmd_error(cmd: Option<&std::process::Command>, err: io::Error) -> ExitCode {
     match (cmd, err) {
         (Some(cmd), err) if err.kind() == io::ErrorKind::NotFound => {
             print_error!(

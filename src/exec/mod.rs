@@ -1,5 +1,7 @@
 mod command;
 mod job;
+#[cfg(windows)]
+mod windows;
 
 use std::ffi::OsString;
 use std::io;
@@ -191,7 +193,11 @@ impl CommandBuilder {
     fn finish(&mut self) -> io::Result<()> {
         if self.count > 0 {
             self.cmd.try_args(&self.post_args)?;
-            if !self.cmd.status()?.success() {
+            #[cfg(windows)]
+            let status = windows::command_with_quoted_args(&self.cmd).status()?;
+            #[cfg(not(windows))]
+            let status = self.cmd.status()?;
+            if !status.success() {
                 self.exit_code = ExitCode::GeneralError;
             }
 
