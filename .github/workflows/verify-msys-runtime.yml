@@ -42,12 +42,15 @@ jobs:
           rustup toolchain install 1.99.1-x86_64-pc-windows-msvc --profile minimal
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           New-Item -ItemType Directory -Path artifacts | Out-Null
-          cargo +1.99.1-x86_64-pc-windows-msvc build --locked --bin fd --manifest-path baseline/Cargo.toml --target-dir target
+          cargo +1.99.1-x86_64-pc-windows-msvc build --locked --bin fd --manifest-path baseline/Cargo.toml --target-dir baseline-target
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          Copy-Item -LiteralPath target/debug/fd.exe -Destination artifacts/baseline.exe
-          cargo +1.99.1-x86_64-pc-windows-msvc build --locked --bin fd --manifest-path candidate/Cargo.toml --target-dir target
+          Copy-Item -LiteralPath baseline-target/debug/fd.exe -Destination artifacts/baseline.exe
+          cargo +1.99.1-x86_64-pc-windows-msvc build --locked --bin fd --manifest-path candidate/Cargo.toml --target-dir candidate-target
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          Copy-Item -LiteralPath target/debug/fd.exe -Destination artifacts/candidate.exe
+          Copy-Item -LiteralPath candidate-target/debug/fd.exe -Destination artifacts/candidate.exe
+          $baseHash = (Get-FileHash -Algorithm SHA256 artifacts/baseline.exe).Hash
+          $candidateHash = (Get-FileHash -Algorithm SHA256 artifacts/candidate.exe).Hash
+          if ($baseHash -eq $candidateHash) { throw 'The two source revisions produced identical binaries' }
       - name: Compare argument matrices on the standalone runtime
         env:
           FD_MSYS_PRINTF: ${{ steps.msys2.outputs.msys2-location }}/usr/bin/printf.exe
