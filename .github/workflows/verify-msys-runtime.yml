@@ -1,0 +1,75 @@
+name: Verify argument fix on standalone MSYS2
+
+on:
+  push:
+    branches: [codex/verify-msys-runtime]
+
+permissions:
+  contents: read
+
+jobs:
+  arguments:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: c7b1b2ea368431541c30f230601a6ed2f3307e7b
+          path: baseline
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: e04545e6a2c076d871a4da94543d7495126bbe44
+          path: candidate
+          persist-credentials: false
+      - name: Check revisions
+        run: |
+          if ((git -C baseline rev-parse HEAD) -ne 'c7b1b2ea368431541c30f230601a6ed2f3307e7b') { throw 'Wrong baseline' }
+          if ((git -C candidate rev-parse HEAD) -ne 'e04545e6a2c076d871a4da94543d7495126bbe44') { throw 'Wrong candidate' }
+      - uses: msys2/setup-msys2@3c51bf698df1e37b2261f53cb67797b97761185c
+        id: msys2
+        with:
+          msystem: MSYS
+          install: coreutils
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.11'
+      - name: Build both revisions with the same compiler
+        run: |
+          rustup toolchain install 1.99.1-x86_64-pc-windows-msvc --profile minimal
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          New-Item -ItemType Directory -Path artifacts | Out-Null
+          cargo +1.99.1-x86_64-pc-windows-msvc build --locked --bin fd --manifest-path baseline/Cargo.toml --target-dir target
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Copy-Item -LiteralPath target/debug/fd.exe -Destination artifacts/baseline.exe
+          cargo +1.99.1-x86_64-pc-windows-msvc build --locked --bin fd --manifest-path candidate/Cargo.toml --target-dir target
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Copy-Item -LiteralPath target/debug/fd.exe -Destination artifacts/candidate.exe
+      - name: Compare argument matrices on the standalone runtime
+        env:
+          FD_MSYS_PRINTF: ${{ steps.msys2.outputs.msys2-location }}/usr/bin/printf.exe
+          MSYS_ROOT: ${{ steps.msys2.outputs.msys2-location }}
+          PYTHONUTF8: '1'
+        run: |
+          & "$env:MSYS_ROOT/usr/bin/uname.exe" -srm
+          & "$env:MSYS_ROOT/usr/bin/printf.exe" --version
+          python validation/matrix.py --fd artifacts/baseline.exe --label standalone-baseline
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python validation/matrix.py --fd artifacts/candidate.exe --label standalone-candidate
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $base = Get-Content -Raw validation/standalone-baseline.json | ConvertFrom-Json
+          $candidate = Get-Content -Raw validation/standalone-candidate.json | ConvertFrom-Json
+          if ($base.total -ne 128 -or $candidate.total -ne 128) { throw 'Incomplete matrix' }
+          if ($candidate.passed -ne 128) { throw 'Candidate did not pass all cases' }
+          $baseNative = @($base.cases | Where-Object { $_.backend -eq 'native' -and $_.okay })
+          if ($baseNative.Count -ne 64) { throw 'Baseline native control failed' }
+          if ($base.passed -ge 128) { throw 'Baseline did not reproduce the reported behavior' }
+          Write-Output "Baseline $($base.passed)/128, candidate $($candidate.passed)/128"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: standalone-msys2-argument-results
+          path: validation/standalone-*.json
