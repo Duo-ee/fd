@@ -15,18 +15,26 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          ref: e04545e6a2c076d871a4da94543d7495126bbe44
+          ref: 8fed7c6de6757d6da84d7e7192da328c826f42d9
           persist-credentials: false
       - name: Verify the source revision
         run: |
-          if ((git rev-parse HEAD) -ne 'e04545e6a2c076d871a4da94543d7495126bbe44') { throw 'Unexpected revision' }
+          $sourceSha = git rev-parse HEAD
+          if ($sourceSha -ne '8fed7c6de6757d6da84d7e7192da328c826f42d9') { throw 'Unexpected revision' }
+          Write-Output "Candidate source: $sourceSha"
       - name: Install the MSVC validation toolchain
         run: rustup toolchain install 1.99.1-x86_64-pc-windows-msvc --profile minimal
       - name: Run unit and integration tests
         id: tests
         run: |
+          $env:CARGO_TARGET_DIR = Join-Path $env:GITHUB_WORKSPACE 'target-candidate'
           cargo +1.99.1-x86_64-pc-windows-msvc test --locked 2>&1 | Tee-Object -FilePath candidate-windows.log
-          exit $LASTEXITCODE
+          $testExit = $LASTEXITCODE
+          $binary = Join-Path $env:CARGO_TARGET_DIR 'debug/fd.exe'
+          if (Test-Path -LiteralPath $binary) {
+            Write-Output "Candidate binary SHA-256: $((Get-FileHash -LiteralPath $binary -Algorithm SHA256).Hash)"
+          }
+          exit $testExit
       - name: Check out upstream for failure comparison if needed
         if: failure() && steps.tests.outcome == 'failure'
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
@@ -40,7 +48,7 @@ jobs:
           $failed = @(Get-Content -LiteralPath candidate-windows.log | ForEach-Object {
             if ($_ -match '^test (.+) \.\.\. FAILED$') { $Matches[1] }
           } | Sort-Object -Unique)
-          $env:CARGO_TARGET_DIR = Join-Path $env:GITHUB_WORKSPACE 'target'
+          $env:CARGO_TARGET_DIR = Join-Path $env:GITHUB_WORKSPACE 'target-baseline'
           Set-Location -LiteralPath baseline
           if ($failed.Count -eq 0) {
             cargo +1.99.1-x86_64-pc-windows-msvc test --locked --no-run
