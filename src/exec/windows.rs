@@ -41,9 +41,16 @@ pub(super) fn command_with_quoted_args(original: &Command) -> Command {
 }
 
 fn quote_argument(argument: &OsStr) -> OsString {
-    let mut quoted = vec![u16::from(b'"')];
+    let mut units = argument.encode_wide().peekable();
+    let mut quoted = Vec::new();
+    // MSYS collapses a UNC prefix inside quotes. Before the opening quote,
+    // each pair of backslashes decodes to one in both MSYS and the native CRT.
+    while units.next_if_eq(&u16::from(b'\\')).is_some() {
+        quoted.extend([u16::from(b'\\'); 2]);
+    }
+    quoted.push(u16::from(b'"'));
     let mut backslashes = 0;
-    for character in argument.encode_wide() {
+    for character in units {
         if character == u16::from(b'\\') {
             backslashes += 1;
         } else {
@@ -86,6 +93,17 @@ mod tests {
             quote_argument(&input),
             OsString::from_wide(&[34, 0xd800, 39, 92, 92, 34])
         );
+    }
+
+    #[test]
+    fn preserves_leading_backslashes_in_msys_arguments() {
+        for (input, expected) in [
+            (r"\\server\share\file", r#"\\\\"server\share\file""#),
+            (r"\\server\share'a\", r#"\\\\"server\share'a\\""#),
+            (r"\\", r#"\\\\"""#),
+        ] {
+            assert_eq!(quote_argument(OsStr::new(input)), OsStr::new(expected));
+        }
     }
 
     #[test]
